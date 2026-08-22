@@ -2,7 +2,7 @@
 //! provider (coder, ssh, later devcontainer) wraps these scripts in its own
 //! transport argv; the script bodies never change per provider.
 
-pub const RELEASE_BASE_URL: &str = "https://github.com/abeljim8am/flock/releases/download";
+pub const RELEASE_BASE_URL: &str = "https://github.com/WooliSoft/flock/releases/download";
 
 /// The release whose assets the remote installs, derived from the running
 /// build rather than hand-edited. A constant that drifts behind the local
@@ -273,6 +273,7 @@ mod tests {
     fn release_tag_tracks_the_running_build() {
         assert_eq!(release_tag(), format!("v{}", crate::consts::VERSION));
         assert!(install_script().contains(&release_tag()));
+        assert!(install_script().contains("https://github.com/WooliSoft/flock/releases/download"));
     }
 
     #[test]

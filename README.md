@@ -32,13 +32,13 @@ unless a Flock feature says otherwise.
 ## Install
 
 Download the archive, ZIP, or Windows installer for your platform from the
-[latest Flock release](https://github.com/abeljim8am/flock/releases/latest).
+[latest Flock release](https://github.com/WooliSoft/flock/releases/latest).
 The current release is `v26.10.1`; `v26.0.0` was the first Flock release.
 
 To build from source:
 
 ```sh
-git clone https://github.com/abeljim8am/flock.git
+git clone https://github.com/WooliSoft/flock.git
 cd flock
 cargo xtask build
 ```
