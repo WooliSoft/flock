@@ -3,7 +3,7 @@ name = "flock"
 build = "src/build.rs"
 authors = ["Aram Drevekenin <aram@poor.dev>"]
 description = "An agent-aware terminal workspace built on Zellij"
-homepage = "https://github.com/abeljim8am/flock"
+homepage = "https://github.com/WooliSoft/flock"
 include = ["src/**/*", "assets/layouts/*", "assets/config/*", "LICENSE.md", "README.md", "!**/*_test.*", "!**/tests/**/*"]
 # See 'workspace.package' for concrete values
 license.workspace = true
@@ -76,7 +76,7 @@ members = [
 [workspace.package]
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/abeljim8am/flock"
+repository = "https://github.com/WooliSoft/flock"
 version = "26.10.1"
 # NOTE: When updating this, modify `channel` in `rust-toolchain.toml` accordingly
 rust-version = "1.92"

@@ -5,6 +5,145 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 ## [Unreleased]
+* fix(flock): close the gaps the out-of-the-box work left open.
+  - Sessions created from the selector actually get the `flock` layout now. The
+    selector asks for it by name; pinning that name to the user's layout dir
+    used to produce a path to a file that does not exist on a fresh install,
+    which silently fell back to the plain upstream layout — no sidebar, no way
+    back to the selector. The name is now only pinned when the file is really
+    there, so a bare built-in name survives to the new session and resolves to
+    the bundled asset.
+  - `flock pick` no longer takes the `p` alias: `p` already meant `flock plugin`,
+    and clap resolved the collision in `pick`'s favor, breaking `flock p <url>`.
+  - Bare `flock` (and `flock pick`) inside the picker session itself explains
+    that you are already there instead of panicking on attach-to-self.
+  - `setup --check` reads the selector's folders, providers and session layout
+    from the same merged view the plugin receives — the `flock { }` section
+    projected underneath the alias body — instead of the section alone, so a
+    selector configured with args on the alias is no longer reported as
+    unconfigured with a false "your project list is empty" warning.
+  - The empty project list's hint now says config is picked up when flock
+    starts afresh, not "reopen the selector" — a running session keeps the
+    configuration it started with, so reopening the picker alone changes
+    nothing. Hint lines are also truncated to the pane width instead of
+    wrapping, which could scroll a short pane's rows out of place.
+* feat(setup): `flock setup --check` now reports what Flock actually resolved, not
+  just where it looked. It already listed the directories it searches; it now also
+  answers the questions that otherwise need a running session and a
+  `dump-layout`:
+
+  ```
+  [STARTUP LAYOUT]: built-in "flock"
+  [SELECTOR ON STARTUP]: yes
+  [PROJECT ROOT DIRS]: "~/src", "~/work"
+  [PROJECT INDIVIDUAL DIRS]: none
+  [REMOTE PROVIDERS]: devcontainers, ssh
+  [FLOCK PLUGIN ALIASES]: flock-selector, flock-sidebar
+  ```
+
+  `[STARTUP LAYOUT]` distinguishes a built-in from one of your own layout files by
+  path, so "why am I not getting my `default.kdl`" is answerable without starting
+  a session. Configuration that silently does nothing is the recurring failure
+  mode in this area, so the report is deliberately loud rather than terse when no
+  project folders are configured, when the selector is opted out of startup, and
+  if a `flock` plugin alias is missing — which would make the whole `flock { }`
+  section inert for that plugin.
+* feat(selector): make an empty project list explain itself instead of just
+  reporting that it is empty. Flock deliberately does not go hunting for projects
+  on its own, so on a fresh install the empty list is the first screen a new user
+  sees — it is now the setup instructions:
+
+  ```
+   no project folders configured
+   add them to your config.kdl:
+       flock {
+           root_dirs "~/src" "~/work"
+       }
+   then start flock again — running sessions keep their startup config
+  ```
+
+  A configured list that still finds nothing now names the likely cause rather
+  than reporting "no projects found" alone: `root_dirs` is scanned one level deep,
+  so pointing it at a project instead of the folder containing it finds nothing,
+  and `individual_dirs` is the option for a folder that is itself a project.
+
+  Both blocks fall back to a single line that still names the fix when the pane is
+  too short for the full form, rather than truncating mid-snippet. A search with
+  no matches stays a plain status line — mid-search is not the moment for setup
+  instructions.
+* feat(cli): bare `flock` opens the project selector instead of dropping into a
+  shell, and `flock pick` opens it on demand.
+
+  The selector runs in a single fixed session named `flock-selector`, so reaching
+  for it repeatedly lands in the same session rather than accumulating throwaway
+  ones. Bare `flock` attaches to that session when it is already live, recovers it
+  when a stale snapshot is all that is left, and creates it otherwise.
+
+  Anything that names what it wants is untouched: `flock --session x`,
+  `flock --layout x`, `flock attach`, any other subcommand, a `session_name` in
+  the config, and reconnects after a detach. `flock options ...` still counts as a
+  plain startup and goes through the selector, since it only sets overrides.
+  `flock { selector_on_startup false }` restores the old behavior wholesale while
+  leaving `flock pick` available.
+
+  The bundled `flock-selector` layout is now just the picker as the session's only
+  pane. It previously floated over a shell with `tail -f /dev/null` underneath as
+  a keepalive, guarding against an interactive shell exiting during its own
+  startup and tearing the session down before the plugin finished loading. A
+  plugin pane cannot exit, so both the race and the sacrificial process are gone.
+* feat(config): add a `flock { }` configuration section — one place to tell Flock
+  where your projects are and which remote providers to offer.
+
+  ```kdl
+  flock {
+      root_dirs "~/src" "~/work"
+      individual_dirs "~/dotfiles"
+      devcontainers true
+      ssh true
+  }
+  ```
+
+  The values are merged in *underneath* the `flock-selector` and `flock-sidebar`
+  plugin aliases, so the selector, the `Super s` keybinding and the sidebar in
+  every session all derive from the same source, while anything stated on a
+  plugin or in a layout still wins and can opt out.
+
+  The config names read better than the plugin args they translate to —
+  `devcontainers true` rather than `devcontainers_enabled "true"`, and a real
+  list rather than a `;`-joined string. Both spellings are accepted for lists and
+  flags, so a value copied out of a layout works. An unrecognized key in the
+  block is a parse error rather than a silent skip, since a typo would otherwise
+  leave the selector mysteriously empty.
+
+  Layouts that name `zellij:flock-selector` / `zellij:flock-sidebar` *directly*
+  rather than by alias do not pick the section up, and keep whatever args they
+  state.
+* feat(setup): make a fresh install land in Flock rather than in plain Zellij.
+  Everything that distinguishes Flock — the sidebar dock, the project selector,
+  agent status — was previously opt-in through hand-authored KDL, so `flock` with
+  no config behaved exactly like upstream `zellij`. Now:
+  - Startup falls back to the built-in `flock` layout (the default chrome plus
+    the sidebar as a left-edge dock) instead of upstream's plain `default` when
+    no layout is named — `default_layout` itself stays unset; see below.
+  - `Super s` opens the project selector.
+  - `flock-selector` and `flock-sidebar` are registered as plugin aliases, so
+    their folder args are stated **once** in `config.kdl` and reach the bundled
+    layouts, the keybinding, and each project session's sidebar alike. The
+    bundled layouts now reference those aliases instead of restating args, which
+    removes by construction the arg-set disagreement that made a keybinding
+    launch a second selector.
+  - Sessions created from the selector default to the `flock` layout, so a
+    project opened through Flock has the sidebar. Previously they followed the
+    `default` layout — your own `layouts/default.kdl` if you had written one,
+    upstream's plain chrome otherwise — with no way back to the selector.
+    `flock { session_layout "default" }` restores that behavior.
+
+  Your own layouts still win. `default_layout` is deliberately left unset, and
+  the `flock` layout is a *fallback*: startup still loads your
+  `layouts/default.kdl` if you have written one, and only uses the built-in
+  `flock` layout when you have not. Naming a layout explicitly — including
+  `default_layout "default"` for the plain upstream Zellij chrome with no
+  sidebar — takes precedence as always.
 
 ## [26.10.1] - 2026-07-28
 * fix(remote): make the sidebar's upgrade confirmation mouse-reachable, report

@@ -2581,6 +2581,154 @@ fn flock_builtin_layout_loads_with_swap_layout() {
     .unwrap();
 }
 
+#[test]
+fn flock_bundled_layout_dock_resolves_through_the_shipped_alias() {
+    // The bundled flock layout names the sidebar by *alias*
+    // (`location="flock-sidebar"`), not by `zellij:flock-sidebar`, so that folder
+    // args a user adds to that alias in config.kdl reach the sidebar without
+    // editing the layout. That indirection is silent when it breaks: an
+    // unresolved alias simply loads no plugin and the dock renders empty. Assert
+    // the shipped default config actually resolves it.
+    let kdl_layout = include_str!("../../../assets/layouts/flock.kdl");
+    let mut layout = Layout::from_kdl(kdl_layout, Some("flock.kdl".into()), None, None).unwrap();
+
+    let dock_run = &dock_of(&layout).run;
+    assert!(
+        matches!(dock_run, RunPluginOrAlias::Alias(alias) if alias.name == "flock-sidebar"),
+        "the dock should name the sidebar by alias, got {:?}",
+        dock_run
+    );
+    assert!(
+        dock_run.get_run_plugin().is_none(),
+        "an alias should be unresolved before populating"
+    );
+
+    let default_config = crate::input::config::Config::from_default_assets().unwrap();
+    layout.populate_plugin_aliases_in_layout(&default_config.plugins);
+
+    let resolved = dock_of(&layout)
+        .run
+        .get_run_plugin()
+        .expect("the shipped default config must define a `flock-sidebar` alias");
+    assert_eq!(
+        resolved.location,
+        RunPluginLocation::parse("zellij:flock-sidebar", None).unwrap(),
+        "the alias must resolve to the built-in flock-sidebar plugin"
+    );
+}
+
+#[test]
+fn flock_selector_bundled_layout_resolves_through_the_shipped_alias() {
+    // Same contract for the cold-shell picker layout. It keeps only
+    // `session_name` as a call-site arg; everything else must come from the
+    // alias, so that this layout and the `Super s` keybinding agree on
+    // configuration and the keybinding focuses the running picker instead of
+    // launching a second one.
+    let (layout_path, kdl_layout, _) =
+        Layout::stringified_from_default_assets(std::path::Path::new("flock-selector")).unwrap();
+    let mut layout = Layout::from_kdl(&kdl_layout, Some(layout_path), None, None).unwrap();
+
+    let default_config = crate::input::config::Config::from_default_assets().unwrap();
+    layout.populate_plugin_aliases_in_layout(&default_config.plugins);
+
+    let (tiled, floating_panes) = layout.template.clone().expect("layout has a template");
+    // Looked for in both tiled and floating panes on purpose: the picker is a
+    // tiled pane now that it is the session's only content, and this test is
+    // about alias resolution rather than about where the pane sits.
+    let mut runs = collect_runs(&tiled);
+    runs.extend(floating_panes.iter().filter_map(|pane| pane.run.clone()));
+    let selector = runs
+        .iter()
+        .find_map(|run| match run {
+            Run::Plugin(run) => run.get_run_plugin(),
+            _ => None,
+        })
+        .expect("the selector layout runs a resolved plugin pane");
+    assert_eq!(
+        selector.location,
+        RunPluginLocation::parse("zellij:flock-selector", None).unwrap(),
+    );
+    assert_eq!(
+        selector
+            .configuration
+            .inner()
+            .get("session_name")
+            .map(|s| s.as_str()),
+        Some("flock-selector"),
+        "the call-site session_name must survive alias merging"
+    );
+}
+
+#[test]
+fn the_selector_layout_names_the_session_the_cli_creates() {
+    // Bare `flock` creates the picker session under
+    // `FLOCK_SELECTOR_SESSION_NAME`, and the layout asks the plugin to rename its
+    // session to a fixed name. If the two drifted apart the rename would fire on
+    // every startup and produce a second, differently-named picker session —
+    // silently, since neither side can see the other.
+    let (layout_path, kdl_layout, _) =
+        Layout::stringified_from_default_assets(std::path::Path::new("flock-selector")).unwrap();
+    let mut layout = Layout::from_kdl(&kdl_layout, Some(layout_path), None, None).unwrap();
+    let default_config = crate::input::config::Config::from_default_assets().unwrap();
+    layout.populate_plugin_aliases_in_layout(&default_config.plugins);
+
+    let (tiled, floating) = layout.template.clone().expect("layout has a template");
+    let mut runs = collect_runs(&tiled);
+    runs.extend(floating.iter().filter_map(|pane| pane.run.clone()));
+    let selector = runs
+        .iter()
+        .find_map(|run| match run {
+            Run::Plugin(run) => run.get_run_plugin(),
+            _ => None,
+        })
+        .expect("the selector layout runs a resolved plugin");
+    assert_eq!(
+        selector
+            .configuration
+            .inner()
+            .get("session_name")
+            .map(|s| s.as_str()),
+        Some(crate::input::flock_config::FLOCK_SELECTOR_SESSION_NAME),
+    );
+}
+
+#[test]
+fn the_selector_layout_needs_no_keepalive_process() {
+    // The picker is the session's only pane. It used to float over a shell with
+    // `tail -f /dev/null` underneath as a keepalive, because an interactive shell
+    // can exit during its own startup and tear the session down before the plugin
+    // finishes loading. A plugin pane cannot exit, so the sacrificial process is
+    // gone — assert it stays gone.
+    // Asserted structurally rather than by grepping the KDL text: the layout's
+    // own comments explain the removed keepalive, so a text search matches its
+    // documentation.
+    let (_, kdl_layout, _) =
+        Layout::stringified_from_default_assets(std::path::Path::new("flock-selector")).unwrap();
+    let layout = Layout::from_kdl(&kdl_layout, Some("flock-selector".into()), None, None).unwrap();
+    let (tiled, _) = layout.template.clone().expect("layout has a template");
+    let runs = collect_runs(&tiled);
+    assert!(
+        !runs.is_empty(),
+        "the selector layout must actually run something"
+    );
+    assert!(
+        runs.iter().all(|run| matches!(run, Run::Plugin(_))),
+        "every pane in the selector layout should be a plugin — a shell pane could \
+         exit during startup and tear the session down, which is what the keepalive \
+         used to guard against; got {:?}",
+        runs
+    );
+}
+
+/// Every `run` in a tiled layout tree, panes without one omitted.
+fn collect_runs(pane: &TiledPaneLayout) -> Vec<Run> {
+    let mut runs: Vec<Run> = pane.run.clone().into_iter().collect();
+    for child in &pane.children {
+        runs.extend(collect_runs(child));
+    }
+    runs
+}
+
 fn dock_of(layout: &Layout) -> &DockLayout {
     layout.dock.as_ref().expect("layout should have a dock")
 }

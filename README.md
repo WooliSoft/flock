@@ -32,13 +32,13 @@ unless a Flock feature says otherwise.
 ## Install
 
 Download the archive, ZIP, or Windows installer for your platform from the
-[latest Flock release](https://github.com/abeljim8am/flock/releases/latest).
+[latest Flock release](https://github.com/WooliSoft/flock/releases/latest).
 The current release is `v26.10.1`; `v26.0.0` was the first Flock release.
 
 To build from source:
 
 ```sh
-git clone https://github.com/abeljim8am/flock.git
+git clone https://github.com/WooliSoft/flock.git
 cd flock
 cargo xtask build
 ```
@@ -50,26 +50,81 @@ cargo xtask run
 cargo xtask test
 ```
 
-## Enable Flock
+## Configure Flock
 
-The bundled `flock-selector` and `flock-sidebar` layouts work out of the box.
-Remote providers are opt-in:
+Flock works with no configuration. Running `flock` opens the project selector —
+pick a project and it starts or switches to that project's session, with the
+sidebar docked to the left edge. `Super s` reaches the selector again from inside
+a session, and `flock pick` from outside one.
+
+The selector runs in a single fixed session named `flock-selector`, so reaching
+for it repeatedly lands in the same place instead of accumulating throwaway
+sessions. Anything that names what it wants skips it: `flock --session work`,
+`flock --layout compact`, `flock attach x`, or a `session_name` in your config.
+To go back to a plain shell on startup, set `selector_on_startup false` in the
+`flock` section below — `flock pick` still works.
+
+The one thing Flock cannot guess is where your projects live. It will not go
+hunting through your filesystem for them either, so until you say where they are
+the project list is empty — and tells you how to fill it.
+
+Point it at them with the `flock` section of `~/.config/flock/config.kdl`:
 
 ```kdl
-plugin location="zellij:flock-selector" {
-    root_dirs "~/src"
-    codespaces_enabled "true"
-    devcontainers_enabled "true"
-    coder_enabled "true"
-}
-
-plugin location="zellij:flock-sidebar" {
-    root_dirs "~/src"
-    codespaces_enabled "true"
-    devcontainers_enabled "true"
-    coder_enabled "true"
+flock {
+    root_dirs "~/src" "~/work"    // each scanned one level deep
+    individual_dirs "~/dotfiles"  // each is itself one project
 }
 ```
+
+That is the only place these are stated. The project selector, the `Super s`
+keybinding, and the sidebar in every session all read from it. Run
+`flock setup --dump-config` to see the section with every option documented
+inline, and `flock setup --check` to see what Flock resolved — which layout it
+starts with, which folders it found, which providers are on.
+
+Anything set directly on a plugin — in a layout, or on the `flock-selector` /
+`flock-sidebar` aliases in the `plugins` block — still wins over this section, so
+a single layout can differ. Note that a layout naming `zellij:flock-sidebar`
+*directly* rather than by alias does not pick up the `flock` section at all;
+reference the plugins by alias.
+
+If `Super s` does nothing, your terminal is intercepting `Super` (Cmd on macOS)
+before Flock sees it. Bind a key that does reach the app — this adds to the
+shipped binding rather than replacing it, which is harmless:
+
+```kdl
+keybinds {
+    shared_except "locked" {
+        bind "Alt s" {
+            LaunchOrFocusPlugin "flock-selector" {
+                floating true
+                move_to_focused_tab true
+            };
+        }
+    }
+}
+```
+
+Remote providers are opt-in, because each needs an authenticated CLI on `PATH`.
+Add them to the same `flock` section:
+
+```kdl
+flock {
+    root_dirs "~/src"
+
+    codespaces true    // needs an authenticated `gh`
+    devcontainers true // needs the `devcontainer` CLI and Docker
+    coder true         // needs an authenticated `coder`
+    ssh true           // saved-hosts tab; Ctrl-o adds a host
+}
+```
+
+Your own layouts take precedence over Flock's chrome. If you have a
+`~/.config/flock/layouts/default.kdl`, that is still what loads on startup — the
+built-in `flock` layout is only the fallback for when you have not written one.
+To get the plain upstream Zellij chrome with no sidebar, set
+`default_layout "default"`.
 
 Provider requirements:
 

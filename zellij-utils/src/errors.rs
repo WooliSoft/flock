@@ -699,7 +699,7 @@ a custom layout, please refer to the layout documentation at:
 If you think this is a bug and the plugin is indeed an internal plugin, please
 open an issue on GitHub:
 
-    https://github.com/abeljim8am/flock/issues
+    https://github.com/WooliSoft/flock/issues
 "
     )]
     BuiltinPluginNonexistent {
@@ -773,7 +773,7 @@ mod not_wasm {
 
 -> To get additional information, check the log at: {}
 -> To see a backtrace next time, reproduce the error with: RUST_BACKTRACE=1 flock [...]
--> To help us fix this, please open an issue: https://github.com/abeljim8am/flock/issues
+-> To help us fix this, please open an issue: https://github.com/WooliSoft/flock/issues
 
 ",
                 crate::consts::ZELLIJ_TMP_LOG_FILE.display().to_string()

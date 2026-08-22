@@ -2104,6 +2104,25 @@ impl From<RunPlugin> for PluginInfo {
     }
 }
 
+/// The built-in layout used on startup when the user named no layout at all —
+/// no `--layout`, no `default_layout` — *and* has no `layouts/default.kdl` of
+/// their own.
+///
+/// Upstream Zellij falls back to its plain `default`; Flock falls back to
+/// `flock`, the same chrome plus the flock-sidebar as a left-edge dock, so a
+/// fresh install shows agent status and session switching with no setup.
+///
+/// This is deliberately a *fallback* rather than a shipped `default_layout`
+/// value: setting that option skips the `default.kdl` lookup entirely, which
+/// would silently ignore a layout the user wrote and expects to be their
+/// startup layout.
+///
+/// Two places must agree on this rule — [`LayoutInfo::from_config`], which
+/// decides what the session records it started from, and
+/// [`crate::input::layout::Layout::stringified_from_path_or_default`], which
+/// actually reads the KDL. Change them together.
+pub const FALLBACK_BUILTIN_LAYOUT: &str = "flock";
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub enum LayoutInfo {
     BuiltIn(String),
@@ -2442,6 +2461,7 @@ impl LayoutInfo {
         // resolution below will correctly handle this.
         // The docs promise this behavior, so we have to abide:
         // <https://zellij.dev/documentation/layouts.html#layout-default-directory>
+        let layout_unspecified = maybe_layout_path.is_none();
         let layout_path = maybe_layout_path
             .clone()
             .unwrap_or(PathBuf::from("default"));
@@ -2486,7 +2506,14 @@ impl LayoutInfo {
                     ));
                 }
             }
-            // Assume a builtin layout by default
+            // Assume a builtin layout by default. When the caller named no layout
+            // at all, that builtin is Flock's rather than upstream's — see
+            // [`FALLBACK_BUILTIN_LAYOUT`]. Reaching here means the user has no
+            // `default.kdl` of their own; if they do, the lookup above returned it
+            // and this fallback never applies.
+            if layout_unspecified {
+                return Some(LayoutInfo::BuiltIn(FALLBACK_BUILTIN_LAYOUT.to_owned()));
+            }
             Some(LayoutInfo::BuiltIn(layout_path.display().to_string()))
         }
     }
@@ -2522,6 +2549,23 @@ impl SessionInfo {
             plugin_list.insert(plugin_id, run_plugin.into());
         }
         self.plugins = plugin_list;
+    }
+
+    /// Replace a disk-scanned current-session `dock_state` with the live mode.
+    ///
+    /// Session scans read `session-metadata.kdl`, which can lag the in-memory
+    /// dock by a full write interval. Plugins treat the current session's
+    /// `dock_state` as the CAS expected value, so a stale Closed on disk makes
+    /// a close attempt try to open an already-open dock.
+    pub fn apply_live_dock_state_to_current(
+        sessions: &mut BTreeMap<String, SessionInfo>,
+        current_session_name: &str,
+        dock_state: Option<DockState>,
+    ) {
+        if let Some(session) = sessions.get_mut(current_session_name) {
+            session.dock_state = dock_state;
+            session.is_current_session = true;
+        }
     }
 }
 
@@ -3241,12 +3285,61 @@ pub struct ConnectToSession {
 }
 
 impl ConnectToSession {
+    /// Pin a by-name layout to the client's layout dir, but only when that dir
+    /// actually holds the file. A name with no backing file (e.g. the built-in
+    /// `flock`) must stay bare: the receiving session resolves bare names
+    /// against the bundled assets, while an absolute path that doesn't exist
+    /// resolves to nothing and silently falls back to the plain default layout.
     pub fn apply_layout_dir(&mut self, layout_dir: &PathBuf) {
         if let Some(LayoutInfo::File(file_path, _layout_metadata)) = self.layout.as_mut() {
-            *file_path = Path::join(layout_dir, &file_path)
-                .to_string_lossy()
-                .to_string();
+            let path_in_layout_dir = Path::join(layout_dir, &file_path);
+            if path_in_layout_dir.exists() || path_in_layout_dir.with_extension("kdl").exists() {
+                *file_path = path_in_layout_dir.to_string_lossy().to_string();
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod connect_to_session_tests {
+    use super::*;
+
+    fn with_layout(name: &str) -> ConnectToSession {
+        ConnectToSession {
+            layout: Some(LayoutInfo::File(name.to_owned(), Default::default())),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn layout_names_with_a_file_in_the_layout_dir_are_pinned_to_it() {
+        let layout_dir = tempfile::tempdir().unwrap();
+        let layout_file = layout_dir.path().join("custom.kdl");
+        std::fs::write(&layout_file, "layout").unwrap();
+        let mut connect_to_session = with_layout("custom");
+        connect_to_session.apply_layout_dir(&layout_dir.path().to_path_buf());
+        assert_eq!(
+            connect_to_session.layout,
+            Some(LayoutInfo::File(
+                layout_dir
+                    .path()
+                    .join("custom")
+                    .to_string_lossy()
+                    .to_string(),
+                Default::default()
+            )),
+        );
+    }
+
+    #[test]
+    fn layout_names_with_no_file_in_the_layout_dir_stay_bare_for_asset_fallback() {
+        let layout_dir = tempfile::tempdir().unwrap();
+        let mut connect_to_session = with_layout("flock");
+        connect_to_session.apply_layout_dir(&layout_dir.path().to_path_buf());
+        assert_eq!(
+            connect_to_session.layout,
+            Some(LayoutInfo::File("flock".to_owned(), Default::default())),
+        );
     }
 }
 
@@ -3989,4 +4082,26 @@ pub fn can_parse_unicode_bare_keys() {
         Some(BareKey::Char('ъ')),
         "Can parse a bare 'ъ' keypress"
     );
+}
+
+#[test]
+fn live_dock_state_overlays_a_stale_current_session_scan() {
+    let mut sessions = BTreeMap::new();
+    let mut scanned = SessionInfo::new("native".into());
+    scanned.dock_state = Some(DockState {
+        mode: DockMode::Closed,
+        updated_at_millis: 1,
+    });
+    sessions.insert("native".into(), scanned);
+    sessions.insert("other".into(), SessionInfo::new("other".into()));
+
+    let live = Some(DockState {
+        mode: DockMode::Open,
+        updated_at_millis: 2,
+    });
+    SessionInfo::apply_live_dock_state_to_current(&mut sessions, "native", live);
+
+    assert_eq!(sessions["native"].dock_state, live);
+    assert!(sessions["native"].is_current_session);
+    assert_eq!(sessions["other"].dock_state, None);
 }
