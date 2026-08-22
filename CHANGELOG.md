@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 ## [Unreleased]
+
+## [26.11.0] - 2026-08-22
+* fix(sidebar): keep native dock toggle in sync with live mode. Session scans
+  no longer overwrite the live dock with a stale Closed, so `Alt b` closes the
+  sidebar in native sessions the same as in Coder/remote.
+* fix(remote): surface bridge failures without corrupting panes.
+* test(e2e): pin the classic layout via `--default-layout default` so the
+  flock chrome does not hang the end-to-end suite.
+* docs: point clone, issue, and remote-agent release URLs at WooliSoft/flock.
 * fix(flock): close the gaps the out-of-the-box work left open.
   - Sessions created from the selector actually get the `flock` layout now. The
     selector asks for it by name; pinning that name to the user's layout dir
