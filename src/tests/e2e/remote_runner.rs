@@ -90,7 +90,7 @@ fn start_flock(channel: &mut ssh2::Channel) {
     channel
         .write_all(
             format!(
-                "{} {} --session {} --data-dir {} options --show-release-notes false --show-startup-tips false\n",
+                "{} {} --session {} --data-dir {} options --show-release-notes false --show-startup-tips false --default-layout default\n",
                 SET_ENV_VARIABLES, FLOCK_EXECUTABLE_LOCATION, SESSION_NAME, FLOCK_DATA_DIR
             )
             .as_bytes(),
@@ -118,7 +118,7 @@ fn start_flock_mirrored_session(channel: &mut ssh2::Channel) {
     channel
         .write_all(
             format!(
-                "{} {} --session {} --data-dir {} options --show-release-notes false --show-startup-tips false --mirror-session true --serialization-interval 1\n",
+                "{} {} --session {} --data-dir {} options --show-release-notes false --show-startup-tips false --mirror-session true --serialization-interval 1 --default-layout default\n",
                 SET_ENV_VARIABLES, FLOCK_EXECUTABLE_LOCATION, SESSION_NAME, FLOCK_DATA_DIR
             )
             .as_bytes(),
@@ -171,7 +171,7 @@ fn start_flock_in_session(channel: &mut ssh2::Channel, session_name: &str, mirro
     channel
         .write_all(
             format!(
-                "{} {} --session {} --data-dir {} options --show-release-notes false --show-startup-tips false --mirror-session {}\n",
+                "{} {} --session {} --data-dir {} options --show-release-notes false --show-startup-tips false --mirror-session {} --default-layout default\n",
                 SET_ENV_VARIABLES,
                 FLOCK_EXECUTABLE_LOCATION,
                 session_name,
@@ -215,7 +215,7 @@ fn start_flock_without_frames(channel: &mut ssh2::Channel) {
     channel
         .write_all(
             format!(
-                "{} {} --session {} --data-dir {} options --show-release-notes false --show-startup-tips false --pane-frames false\n",
+                "{} {} --session {} --data-dir {} options --show-release-notes false --show-startup-tips false --pane-frames false --default-layout default\n",
                 SET_ENV_VARIABLES, FLOCK_EXECUTABLE_LOCATION, SESSION_NAME, FLOCK_DATA_DIR
             )
             .as_bytes(),
@@ -229,7 +229,7 @@ fn start_flock_with_config(channel: &mut ssh2::Channel, config_path: &str) {
     channel
         .write_all(
             format!(
-                "{} {} --config {} --session {} --data-dir {} options --show-release-notes false --show-startup-tips false\n",
+                "{} {} --config {} --session {} --data-dir {} options --show-release-notes false --show-startup-tips false --default-layout default\n",
                 SET_ENV_VARIABLES,
                 FLOCK_EXECUTABLE_LOCATION,
                 config_path,
